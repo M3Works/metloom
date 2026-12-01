@@ -1,6 +1,7 @@
 """
 Location to keep readers that pull in a flat file like a csv.
 """
+import json
 import os
 
 import pandas as pd
@@ -84,6 +85,8 @@ class CSVPointData(PointData):
     """
     ALLOWED_STATIONS = StationInfo
     UTC_OFFSET_HOURS = 0  # Allows users to specificy the timezone of the datasets
+    # Timeout (seconds) for the file download and the freshness HEAD check.
+    DOWNLOAD_TIMEOUT = 300
 
     def __init__(self, station_id, name=None, metadata=None, cache='./cache'):
         """
@@ -131,19 +134,99 @@ class CSVPointData(PointData):
         raise NotImplementedError('CSVPointData._assign_datetime() must be implemented '
                                   'to download csv station data.')
 
+    def _meta_path(self, filename):
+        """Sidecar file holding the cached file's remote freshness validators."""
+        return filename.with_name(filename.name + ".meta")
+
+    @staticmethod
+    def _validators(headers):
+        """Cache-freshness validators we understand, pulled from HTTP headers.
+
+        Only string values are kept, so a response that doesn't carry these
+        headers simply yields an empty dict (and the cache is then trusted
+        rather than re-fetched on every call).
+        """
+        wanted = {"ETag": "etag", "Last-Modified": "last_modified",
+                  "Content-Length": "content_length"}
+        return {dest: headers[src] for src, dest in wanted.items()
+                if isinstance(headers.get(src), str)}
+
+    def _cache_is_current(self, url, filename):
+        """Whether the cached file still matches the remote, via a HEAD request.
+
+        Compares the strongest validator present in both the stored metadata and
+        the current HEAD response (ETag, then Last-Modified, then Content-Length)
+        so an upstream reprocess is picked up. Falls back to trusting the cache
+        when we can't tell -- a network error, or a host/response that serves no
+        validators -- so offline use and header-less hosts keep working.
+        """
+        meta_path = self._meta_path(filename)
+        if not meta_path.exists():
+            return False
+        try:
+            stored = json.loads(meta_path.read_text())
+        except (ValueError, OSError):
+            return False
+        try:
+            head = requests.head(url, allow_redirects=True,
+                                 timeout=self.DOWNLOAD_TIMEOUT)
+            head.raise_for_status()
+        except requests.RequestException as e:
+            LOG.warning(f"Could not check {Path(url).name} for updates ({e}); "
+                        f"using cached copy")
+            return True
+        current = self._validators(head.headers)
+        for key in ("etag", "last_modified", "content_length"):
+            if key in stored and key in current:
+                return stored[key] == current[key]
+        # Nothing comparable from the server; keep the cache rather than
+        # re-downloading the file on every call.
+        return True
+
+    def _fetch(self, url, filename):
+        """Download ``url`` to ``filename``, refusing to cache error responses.
+
+        The body is written to a temporary ``.part`` file and only moved into
+        place once the whole download succeeds, so a non-200 response or a
+        mid-download failure never leaves a poisoned file in the cache. If the
+        download fails but a cached copy already exists, that copy is kept.
+        """
+        meta_path = self._meta_path(filename)
+        part = filename.with_name(filename.name + ".part")
+        try:
+            with requests.get(url, stream=True,
+                              timeout=self.DOWNLOAD_TIMEOUT) as r:
+                r.raise_for_status()
+                LOG.info(f"Downloading {Path(url).name}...")
+                with open(part, mode="w+") as fp:
+                    for line in r.iter_lines():
+                        fp.write(line.decode("utf-8") + "\n")
+                part.replace(filename)
+                meta_path.write_text(json.dumps(self._validators(r.headers)))
+        except requests.RequestException as e:
+            if part.exists():
+                part.unlink()
+            if filename.exists():
+                LOG.warning(f"Could not download {Path(url).name} ({e}); "
+                            f"using existing cached copy")
+                return
+            raise
+
     def _download(self, urls):
-        """Download the file(s)"""
+        """Download the file(s), reusing the cache when the remote is unchanged.
+
+        A cached file is reused only when its stored validators still match the
+        remote (so an upstream reprocess triggers a re-download); error responses
+        are never written to the cache.
+        """
         filenames = []
         for url in urls:
             filename = self._cache.joinpath(Path(url).name)
             filenames.append(filename)
-            if not filename.exists():
-                with requests.get(url, stream=True) as r:
-                    LOG.info(f'Downloading {Path(url).name}...')
-                    lines = r.iter_lines()
-                    with open(filename, mode='w+') as fp:
-                        for line in lines:
-                            fp.write(line.decode('utf-8') + '\n')
+            if filename.exists() and self._cache_is_current(url, filename):
+                LOG.debug(f"Using cached {filename.name}")
+                continue
+            self._fetch(url, filename)
         return filenames
 
     def _get_one_variable(self, resp_df, period, variable: SensorDescription):
