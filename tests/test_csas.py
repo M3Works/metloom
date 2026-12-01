@@ -219,3 +219,27 @@ class TestCSASMet:
         # Every other day is unchanged
         assert df[variable.name][~blank_day].equals(
             untouched[variable.name][~blank_day])
+
+    @pytest.mark.parametrize('station_id', ['SASP'])
+    def test_text_cell_still_raises(self, station, station_id, cache_dir):
+        """
+        Only blank cells are read as missing. Any other text in a data column
+        (e.g. an HTML error page cached as the file) should still raise rather
+        than come back as silently all-NaN
+        """
+        variable = CSASVariables.DOWNWELLING_BROADBAND
+        station.get_daily_data(DT_20230301, DT_20230315, [variable])
+        cached = cache_dir.joinpath('SASP_1hr_2010-2024.csv')
+        lines = cached.read_text().splitlines()
+        column = lines[0].split(',').index(variable.code)
+        for i, line in enumerate(lines):
+            values = line.split(',')
+            if values[1:4] == ['2023', '65', '1200']:
+                values[column] = 'Bad Gateway'
+                lines[i] = ','.join(values)
+        cached.write_text('\n'.join(lines) + '\n')
+
+        with pytest.raises(ValueError):
+            CSASMet(station_id, cache=cache_dir).get_daily_data(
+                DT_20230301, DT_20230315, [variable]
+            )

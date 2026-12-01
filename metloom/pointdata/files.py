@@ -152,9 +152,14 @@ class CSVPointData(PointData):
         """
         method = "sum" if variable.accumulated else "average"
         if self._verify_sensor(resp_df, variable):
-            # A single blank or text cell makes pandas read the whole column
-            # as strings, which can't be averaged. Treat those cells as missing
-            isolated = pd.to_numeric(resp_df[variable.code], errors="coerce")
+            # A single blank cell (e.g. one space) makes pandas read the whole
+            # column as strings, which can't be averaged. Treat blank cells as
+            # missing, but still raise on any other text so a bad file is not
+            # silently read as all-NaN
+            column = resp_df[variable.code]
+            if not pd.api.types.is_numeric_dtype(column):
+                column = column.where(column.astype(str).str.strip() != "")
+            isolated = pd.to_numeric(column)
 
             # TODO: This may only be true for SNOWEX
             isolated.loc[isolated == -9999] = np.nan
