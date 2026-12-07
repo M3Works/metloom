@@ -56,7 +56,9 @@ jobs:
                 python3 -m pip install .
           - name: Test with pytest
             run: |
-              pytest -s
+              # tests marked "live" call real web services (CDEC, CSAS);
+              # keep them out of PR CI so an outage can't fail an unrelated change
+              pytest -s -m "not live"
           - if: ${{ matrix.python-version == '3.9' }}
             name: Extract coverage
             run: |
