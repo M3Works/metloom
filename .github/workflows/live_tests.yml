@@ -1,0 +1,29 @@
+# Run the tests marked "live", which call real web services (CDEC, CSAS).
+# They are kept out of testing.yml so an outage can't fail an unrelated change.
+name: Live tests
+
+on:
+  schedule:
+    # 15:17 UTC on the 1st of every month
+    - cron: '17 15 1 * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+    live:
+        runs-on: ubuntu-latest
+        steps:
+          - uses: actions/checkout@v4
+          - name: Set up Python
+            uses: actions/setup-python@v5
+            with:
+              python-version: '3.13'
+          - name: Install dependencies
+            run: |
+                python3 -m pip install --upgrade pip
+                python3 -m pip install -r requirements_dev.txt
+                python3 -m pip install .
+          - name: Run the live tests
+            run: pytest -s -m live
