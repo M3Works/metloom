@@ -127,6 +127,7 @@ class TestCSASMet:
         with pytest.raises(InvalidDateRange):
             pnt._file_urls(station_id, start, end)
 
+    @pytest.mark.live
     @pytest.mark.parametrize("station_id, year", [
         # Test the two SBSP urls
         ('SBSP', 2009),

@@ -544,7 +544,7 @@ class TestCDECStation(BasePointDataTest):
         result_val = match.split("=")[-1]
         return float(result_val)
 
-    def test_points_from_geometry_buffer(self, mock_read_html, shape_obj):
+    def test_points_from_geometry_buffer(self, mock_read_html, mock_get, shape_obj):
         CDECPointData.points_from_geometry(
             shape_obj, [CdecStationVariables.SWE], buffer=0.1
         )
@@ -615,6 +615,7 @@ class TestCDECStation(BasePointDataTest):
         df.tz_convert("UTC")
 
 
+@pytest.mark.live
 class TestCdecUptime:
     """
     Live tests of cdec
@@ -639,6 +640,7 @@ class TestCdecUptime:
         assert not tum.is_only_snow_course([tum.ALLOWED_VARIABLES.SWE])
 
 
+@pytest.mark.live
 class TestCdecUptimeTRK:
     @pytest.fixture(scope="class")
     def stn(self):
