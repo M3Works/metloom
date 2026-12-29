@@ -1,5 +1,5 @@
 .
-wheel==0.46.2
+wheel==0.48.0
 coverage==5.5
 twine==1.14.0
 pytest>=9.0.3
