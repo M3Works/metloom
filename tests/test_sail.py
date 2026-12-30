@@ -48,6 +48,9 @@ def test_get_hourly_data(mock_requests_get, setup_env):
     assert len(df) == 48
     assert df.iloc[24]["PRECIPITATION"] == pytest.approx(0.01233333)
     assert df.iloc[24]["PRECIPITATION_units"] == "mm"
+    assert isinstance(df, gpd.GeoDataFrame)
+    obj.validate_sensor_df(df)
+    assert (df.geometry == obj.metadata).all()
 
 
 def test_get_daily_data(mock_requests_get, setup_env):
@@ -58,6 +61,20 @@ def test_get_daily_data(mock_requests_get, setup_env):
     assert len(df) == 2
     assert df.iloc[1]["PRECIPITATION"] == pytest.approx(0.004354167)
     assert df.iloc[1]["PRECIPITATION_units"] == "mm"
+    assert isinstance(df, gpd.GeoDataFrame)
+
+
+def test_no_data_returns_none(setup_env):
+    with mock.patch("metloom.arm_utils.get_station_data", return_value=None):
+        df = SAILPointData("GUC:M1").get_daily_data("2023-01-01", "2023-01-02", [SAILStationVariables.PRECIPITATION])
+    assert df is None
+
+
+@pytest.mark.parametrize("facility", ["M1", "S1", "S2", "S3", "S4"])
+def test_metadata(facility):
+    obj = SAILPointData(f"GUC:{facility}")
+    lat, lon, elevation = SAILPointData.get_location(obj.id)
+    assert (obj.metadata.x, obj.metadata.y, obj.metadata.z) == (lon, lat, elevation)
 
 
 def test_check_start_end_dates():
@@ -112,6 +129,7 @@ def test_points_from_geometry_within_true(station_inside_gdf, station_outside_gd
         buffer=0.0,
     )
     assert len(gdf) == 1
+    assert gdf.to_dataframe()["id"].to_list() == ["GUC:M1"]
 
     gdf = SAILPointData.points_from_geometry(
         geometry=station_outside_gdf,
