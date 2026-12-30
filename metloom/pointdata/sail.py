@@ -71,13 +71,13 @@ class SAILPointData(PointData):
         end_date: datetime,
         variables: list[SensorDescription],
         interval: str,
-    ) -> pd.DataFrame:
+    ) -> Union[gpd.GeoDataFrame, None]:
         """
         The ARM data is stored in a series of files based on the sensors at the location.
 
         This function will download the data for the specified variables and
-        return a dataframe with the data. If the files already exist, they will not download
-        again.
+        return a GeoDataFrame with the data, or None if there is none. If the files already
+        exist, they will not download again.
 
         NOTE: arm_utils.get_station_data function returns hourly data.
         """
@@ -119,15 +119,26 @@ class SAILPointData(PointData):
             df = pd.concat(columns, axis="columns")
             df["site"] = f"{self._site}:{self._facility_code}"
             df["datasource"] = "ARM"
-            df.reset_index(inplace=True)
-            df = df.set_index(["datetime", "site"])
+            df = gpd.GeoDataFrame(df, geometry=[self.metadata] * len(df))
+            df = df.reset_index().set_index(["datetime", "site"])
+            self.validate_sensor_df(df)
             return df
         else:
             LOG.error(
                 f"No data found for the specified variables: {', '.join(v.name for v in variables)}.\n"
                 f"Please check the variable names and the date range."
             )
-        return pd.DataFrame()
+        return None
+
+    def _get_metadata(self):
+        """
+        Method to get a shapely Point object to describe the station location
+
+        Returns:
+            shapely.point.Point object in Longitude, Latitude, with z in ft
+        """
+        lat, lon, elevation = self.get_location(self.id)
+        return Point(lon, lat, elevation)
 
     @classmethod
     def points_from_geometry(
